@@ -17,8 +17,14 @@ Health checks: `GET /health/live` y `GET /health/ready` (verifica la base).
 
 ## Estado
 
-- Esqueleto desplegable: health checks, conexión a la base y esquema inicial (`notifications`).
-- Endpoints de negocio y despacho de correo: pendientes según el plan de trabajo.
+| RF | Endpoints |
+| --- | --- |
+| RF-05 avisos (ADMIN) | `GET/POST /v1/notifications` (`?status=pending|sent|failed|uncertain|cancelled`), `GET/PUT/DELETE /v1/notifications/{id}` (DELETE = anulación), `POST …/{id}/resend` |
+| Interno | `POST /internal/v1/notifications` para Maintenance, con `X-Internal-Key`. Idempotente por `request_id`: 202 si es nuevo, 200 si ya existía |
+
+- El aviso se arma con plantillas en español según su tipo (`maintenance.ticket.assigned`, `…created_urgent`, `…closure_decided`, `maintenance.preventive.due_soon`, `…overdue`).
+- **Despacho (arquitectura 6.5):** un ciclo cada 15 s toma los avisos pendientes (`FOR UPDATE SKIP LOCKED`), registra cada intento en `email_deliveries` y reintenta hasta 3 veces (espera de 1 y 5 min). Un timeout del proveedor deja el aviso `uncertain` y no se reintenta solo; el admin lo revisa y lo reenvía.
+- **Proveedor de correo:** `MAIL_PROVIDER=log` (por defecto) registra el correo en el log del servicio y lo marca enviado; no sale correo real. Un proveedor real (Amazon SES o SMTP) implementa la misma interfaz (`src/notifications/mail-provider.ts`).
 
 ## Seguridad
 
