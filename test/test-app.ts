@@ -11,6 +11,10 @@ import {
   PG_POOL,
 } from '../src/db/database.module.js';
 import * as schema from '../src/db/schema.js';
+import {
+  FakeMailProvider,
+  MAIL_PROVIDER,
+} from '../src/notifications/mail-provider.js';
 
 export const ADMIN = {
   'X-Demo-Role': 'ADMIN',
@@ -41,9 +45,11 @@ export const AUDITOR = {
 export async function startTestApp(): Promise<{
   app: INestApplication<App>;
   db: ReturnType<typeof drizzle<typeof schema>>;
+  mail: FakeMailProvider;
   close: () => Promise<void>;
 }> {
   process.env.DISPATCH_LOOP = 'false';
+  const mail = new FakeMailProvider();
   process.env.INTERNAL_API_KEY = 'test-internal-key-123';
   const client = new PGlite();
   const db = drizzle(client, { schema });
@@ -53,12 +59,15 @@ export async function startTestApp(): Promise<{
     .useValue({ end: async () => undefined })
     .overrideProvider(DATABASE)
     .useValue(db)
+    .overrideProvider(MAIL_PROVIDER)
+    .useValue(mail)
     .compile();
   const app = moduleRef.createNestApplication<INestApplication<App>>();
   await app.init();
   return {
     app,
     db,
+    mail,
     close: async () => {
       await app.close();
       await client.close();

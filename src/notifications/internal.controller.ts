@@ -15,6 +15,7 @@ import type { Response } from 'express';
 import { Internal } from '../common/request-context.js';
 import { DATABASE, type Database } from '../db/database.module.js';
 import { notifications } from '../db/schema.js';
+import { DispatcherService } from './dispatcher.service.js';
 import { renderNotice } from './templates.js';
 
 export const NOTICE_TYPES = [
@@ -69,7 +70,10 @@ class NoticeRequestDto {
  */
 @Controller('internal/v1/notifications')
 export class InternalNotificationsController {
-  constructor(@Inject(DATABASE) private readonly db: Database) {}
+  constructor(
+    @Inject(DATABASE) private readonly db: Database,
+    private readonly dispatcher: DispatcherService,
+  ) {}
 
   @Post()
   @Internal()
@@ -99,6 +103,8 @@ export class InternalNotificationsController {
       .onConflictDoNothing({ target: notifications.requestId })
       .returning();
     if (created) {
+      // Try right away; the loop retries whatever fails.
+      void this.dispatcher.dispatch([created.id]).catch(() => undefined);
       return { id: created.id, status: created.status };
     }
     const [existing] = await this.db

@@ -9,12 +9,19 @@ import { ProblemFilter } from './common/problem.js';
 import { RequestIdMiddleware, RolesGuard } from './common/request-context.js';
 import { DatabaseModule } from './db/database.module.js';
 import { HealthController } from './health/health.controller.js';
+import { DispatcherService } from './notifications/dispatcher.service.js';
+import {
+  MAIL_PROVIDER,
+  mailProviderFromEnv,
+} from './notifications/mail-provider.js';
 import { InternalNotificationsController } from './notifications/internal.controller.js';
 
 @Module({
   imports: [DatabaseModule],
   controllers: [HealthController, InternalNotificationsController],
   providers: [
+    DispatcherService,
+    { provide: MAIL_PROVIDER, useFactory: mailProviderFromEnv },
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_FILTER, useClass: ProblemFilter },
     {

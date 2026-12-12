@@ -63,5 +63,40 @@ export const notifications = notificationsSchema.table(
   ],
 );
 
+export const deliveryStatus = notificationsSchema.enum('delivery_status', [
+  'pending',
+  'sent',
+  'failed',
+  'uncertain',
+]);
+
+/**
+ * One row per attempt to hand a notice to the e-mail provider (architecture 6.5). The call to
+ * the provider never runs inside a database transaction. "uncertain" = timeout: the provider
+ * may or may not have sent it, so it is not retried automatically.
+ */
+export const emailDeliveries = notificationsSchema.table(
+  'email_deliveries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    notificationId: uuid('notification_id')
+      .notNull()
+      .references(() => notifications.id),
+    attempt: integer('attempt').notNull(),
+    status: deliveryStatus('status').notNull().default('pending'),
+    provider: varchar('provider', { length: 40 }).notNull(),
+    providerMessageId: varchar('provider_message_id', { length: 200 }),
+    error: text('error'),
+    startedAt: timestamp('started_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('email_deliveries_notification_idx').on(table.notificationId),
+  ],
+);
+
+export type DeliveryRow = typeof emailDeliveries.$inferSelect;
 export type NotificationRow = typeof notifications.$inferSelect;
 export type NotificationStatus = (typeof notificationStatus.enumValues)[number];

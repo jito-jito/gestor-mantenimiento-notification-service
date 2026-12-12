@@ -1,24 +1,6 @@
 import request from 'supertest';
+import { noticeRequest } from './fixtures.js';
 import { ADMIN, SERVICE, startTestApp } from './test-app.js';
-
-export const noticeRequest = (requestId = 'req-1') => ({
-  request_id: requestId,
-  notification_type: 'maintenance.ticket.assigned',
-  occurred_at: '2026-12-12T15:00:00Z',
-  reference_type: 'ticket',
-  reference_id: '00000000-0000-4000-8000-000000000001',
-  asset_id: '00000000-0000-4000-8000-000000000002',
-  recipient_user_id: '00000000-0000-4000-8000-000000000003',
-  recipient_email: 'luis@planta.cl',
-  recipient_name: 'Luis',
-  data: {
-    ticketCode: 'INC-1001',
-    title: 'Fuga de aceite',
-    priority: 'URGENT',
-    assetCode: 'ACT-0001',
-    assetName: 'Compresor',
-  },
-});
 
 describe('Notification Service /internal/v1/notifications (Maintenance → Notification)', () => {
   let ctx: Awaited<ReturnType<typeof startTestApp>>;
