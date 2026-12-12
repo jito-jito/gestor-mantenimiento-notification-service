@@ -18,20 +18,34 @@ export const notificationStatus = notificationsSchema.enum(
 
 /**
  * RF-05 notices. reference_type/reference_id point to a ticket or a preventive execution in
- * Maintenance (logical reference, no cross-schema foreign key). email_deliveries follows the ERD.
+ * Maintenance (logical reference, no cross-schema foreign key); a notice written by an admin
+ * has reference_type "manual". request_id is Maintenance's idempotency key: one notice per key.
  */
 export const notifications = notificationsSchema.table(
   'notifications',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    requestId: varchar('request_id', { length: 100 }).unique(),
     referenceType: varchar('reference_type', { length: 40 }).notNull(),
-    referenceId: uuid('reference_id').notNull(),
-    notificationType: varchar('notification_type', { length: 40 }).notNull(),
+    referenceId: uuid('reference_id'),
+    notificationType: varchar('notification_type', { length: 80 }).notNull(),
+    recipientUserId: uuid('recipient_user_id'),
+    recipientName: varchar('recipient_name', { length: 120 }),
     recipient: varchar('recipient', { length: 254 }).notNull(),
     subject: varchar('subject', { length: 200 }).notNull(),
     body: text('body').notNull(),
     status: notificationStatus('status').notNull().default('pending'),
     attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lastError: text('last_error'),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    cancellationReason: text('cancellation_reason'),
+    createdBy: varchar('created_by', { length: 100 })
+      .notNull()
+      .default('maintenance-service'),
+    version: integer('version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -45,5 +59,9 @@ export const notifications = notificationsSchema.table(
       table.referenceType,
       table.referenceId,
     ),
+    index('notifications_due_idx').on(table.status, table.nextAttemptAt),
   ],
 );
+
+export type NotificationRow = typeof notifications.$inferSelect;
+export type NotificationStatus = (typeof notificationStatus.enumValues)[number];
