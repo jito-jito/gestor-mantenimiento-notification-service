@@ -14,13 +14,20 @@ import {
   MAIL_PROVIDER,
   mailProviderFromEnv,
 } from './notifications/mail-provider.js';
+import { NotificationsController } from './notifications/notifications.controller.js';
+import { NotificationsService } from './notifications/notifications.service.js';
 import { InternalNotificationsController } from './notifications/internal.controller.js';
 
 @Module({
   imports: [DatabaseModule],
-  controllers: [HealthController, InternalNotificationsController],
+  controllers: [
+    HealthController,
+    InternalNotificationsController,
+    NotificationsController,
+  ],
   providers: [
     DispatcherService,
+    NotificationsService,
     { provide: MAIL_PROVIDER, useFactory: mailProviderFromEnv },
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_FILTER, useClass: ProblemFilter },
