@@ -27,7 +27,7 @@ export class MailTimeoutError extends Error {
 
 /**
  * MAIL_PROVIDER=log (default): writes the e-mail to the service log and reports it as sent.
- * For local development and tests. MAIL_PROVIDER=resend sends real e-mail (see below).
+ * For local development and tests only; production requires "resend" (docker-compose.prod.yml). MAIL_PROVIDER=resend sends real e-mail (see below).
  */
 export class LogMailProvider implements MailProvider {
   readonly name = 'log';
@@ -108,18 +108,34 @@ export class ResendMailProvider implements MailProvider {
   }
 }
 
+/**
+ * Picks the provider at startup. Without MAIL_PROVIDER it is "log" (development and tests).
+ * A provider that is asked for but cannot work stops the service instead of falling back to
+ * "log": otherwise notices would show as sent while no e-mail leaves (H01).
+ */
 export function mailProviderFromEnv(): MailProvider {
   const name = process.env.MAIL_PROVIDER ?? 'log';
-  const logger = new Logger('Mail');
+  let provider: MailProvider;
   if (name === 'resend') {
     const key = process.env.RESEND_API_KEY;
     const from = process.env.MAIL_FROM;
-    if (key && from) return new ResendMailProvider(key, from);
-    logger.warn(
-      'MAIL_PROVIDER=resend needs RESEND_API_KEY and MAIL_FROM; using "log"',
+    if (!key || !from) {
+      throw new Error(
+        'MAIL_PROVIDER=resend needs RESEND_API_KEY and MAIL_FROM; the service does not start without them',
+      );
+    }
+    provider = new ResendMailProvider(key, from);
+  } else if (name === 'log') {
+    provider = new LogMailProvider();
+  } else {
+    throw new Error(
+      `MAIL_PROVIDER=${name} is not available (use "resend" or "log")`,
     );
-  } else if (name !== 'log') {
-    logger.warn(`MAIL_PROVIDER=${name} is not available; using "log"`);
   }
-  return new LogMailProvider();
+  new Logger('Mail').log(
+    provider.name === 'log'
+      ? 'Mail provider: log (no e-mail leaves; notices are marked sent)'
+      : `Mail provider: ${provider.name}`,
+  );
+  return provider;
 }

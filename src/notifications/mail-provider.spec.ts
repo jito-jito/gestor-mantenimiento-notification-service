@@ -80,10 +80,20 @@ describe('ResendMailProvider', () => {
     );
   });
 
-  it('falls back to the log provider when the key is missing', () => {
+  it('does not start when Resend is asked for without its key (no silent "log")', () => {
     vi.stubEnv('MAIL_PROVIDER', 'resend');
     vi.stubEnv('RESEND_API_KEY', '');
     vi.stubEnv('MAIL_FROM', 'x@example.test');
+    expect(() => mailProviderFromEnv()).toThrow(/RESEND_API_KEY/);
+  });
+
+  it('does not start with an unknown provider', () => {
+    vi.stubEnv('MAIL_PROVIDER', 'ses');
+    expect(() => mailProviderFromEnv()).toThrow(/not available/);
+  });
+
+  it('uses the log provider only when no provider is set', () => {
+    vi.stubEnv('MAIL_PROVIDER', undefined);
     expect(mailProviderFromEnv()).toBeInstanceOf(LogMailProvider);
   });
 
