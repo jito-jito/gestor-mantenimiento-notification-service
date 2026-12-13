@@ -3,7 +3,7 @@ import request from 'supertest';
 import { emailDeliveries, notifications } from '../src/db/schema.js';
 import { DispatcherService } from '../src/notifications/dispatcher.service.js';
 import { noticeRequest } from './fixtures.js';
-import { SERVICE, startTestApp } from './test-app.js';
+import { ADMIN, SERVICE, startTestApp } from './test-app.js';
 
 describe('Notification Service e-mail dispatch (architecture 6.5)', () => {
   let ctx: Awaited<ReturnType<typeof startTestApp>>;
@@ -80,5 +80,39 @@ describe('Notification Service e-mail dispatch (architecture 6.5)', () => {
     expect(await notice(id)).toMatchObject({ status: 'uncertain' });
     await makeDue(id);
     expect(await dispatcher.dispatch()).toBe(0);
+  });
+
+  it('H10: a notice cannot be annulled while it is being sent', async () => {
+    let annulDuringSend: number | undefined;
+    let title: string | undefined;
+    ctx.mail.duringSend = async (m) => {
+      const res = await api()
+        .delete(`/v1/notifications/${m.idempotencyKey}`)
+        .set(ADMIN)
+        .send({ reason: 'Ya no aplica' });
+      annulDuringSend = res.status;
+      title = res.body.title;
+    };
+    const id = await receive();
+    await settle();
+    expect(annulDuringSend).toBe(409);
+    expect(title).toBe('El aviso se está enviando en este momento');
+    expect(await notice(id)).toMatchObject({ status: 'sent' });
+  });
+
+  it('H10: an annulment that slips in during the send is not overwritten', async () => {
+    ctx.mail.duringSend = async (m) => {
+      // Simulates the instant race the API check cannot see.
+      await ctx.db
+        .update(notifications)
+        .set({ status: 'cancelled', cancellationReason: 'Carrera' })
+        .where(eq(notifications.id, m.idempotencyKey));
+    };
+    const id = await receive();
+    await settle();
+    expect(await notice(id)).toMatchObject({ status: 'cancelled' });
+    expect(await deliveries(id)).toEqual([
+      expect.objectContaining({ status: 'sent' }),
+    ]);
   });
 });

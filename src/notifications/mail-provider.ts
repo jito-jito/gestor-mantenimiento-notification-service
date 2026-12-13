@@ -44,8 +44,11 @@ export class FakeMailProvider implements MailProvider {
   readonly name = 'fake';
   readonly sent: MailMessage[] = [];
   outcomes: Array<'sent' | 'fail' | 'timeout'> = [];
+  /** Runs while the e-mail is "in the provider's hands", to test what happens meanwhile. */
+  duringSend?: (message: MailMessage) => Promise<void>;
 
-  send(message: MailMessage): Promise<string> {
+  async send(message: MailMessage): Promise<string> {
+    if (this.duringSend) await this.duringSend(message);
     const outcome = this.outcomes.shift() ?? 'sent';
     if (outcome === 'timeout') return Promise.reject(new MailTimeoutError());
     if (outcome === 'fail')

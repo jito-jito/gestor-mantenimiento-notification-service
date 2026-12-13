@@ -10,6 +10,7 @@ import { DATABASE, type Database } from '../db/database.module.js';
 import {
   emailDeliveries,
   notifications,
+  type DeliveryRow,
   type NotificationRow,
 } from '../db/schema.js';
 import {
@@ -66,31 +67,44 @@ export class DispatcherService
         .orderBy(notifications.nextAttemptAt)
         .limit(20)
         .for('update', { skipLocked: true });
-      if (due.length) {
-        await tx
-          .update(notifications)
-          .set({ nextAttemptAt: sql`now() + interval '5 minutes'` })
-          .where(
-            inArray(
-              notifications.id,
-              due.map((d) => d.id),
-            ),
-          );
-      }
-      return due;
+      if (!due.length) return [];
+      await tx
+        .update(notifications)
+        .set({ nextAttemptAt: sql`now() + interval '5 minutes'` })
+        .where(
+          inArray(
+            notifications.id,
+            due.map((d) => d.id),
+          ),
+        );
+      // The delivery row is the reservation (H10): written with the claim, so while it is
+      // pending the notice cannot be annulled or edited (NotificationsService checks it).
+      const deliveries = await tx
+        .insert(emailDeliveries)
+        .values(
+          due.map((d) => ({
+            notificationId: d.id,
+            attempt: d.attempts + 1,
+            provider: this.mail.name,
+          })),
+        )
+        .returning();
+      return due.map((notice) => ({
+        notice,
+        delivery: deliveries.find((x) => x.notificationId === notice.id)!,
+      }));
     });
-    for (const notice of claimed) {
-      await this.deliver(notice);
+    for (const { notice, delivery } of claimed) {
+      await this.deliver(notice, delivery);
     }
     return claimed.length;
   }
 
-  private async deliver(notice: NotificationRow): Promise<void> {
-    const attempt = notice.attempts + 1;
-    const [delivery] = await this.db
-      .insert(emailDeliveries)
-      .values({ notificationId: notice.id, attempt, provider: this.mail.name })
-      .returning();
+  private async deliver(
+    notice: NotificationRow,
+    delivery: DeliveryRow,
+  ): Promise<void> {
+    const attempt = delivery.attempt;
     try {
       const messageId = await this.mail.send({
         to: notice.recipient,
@@ -99,7 +113,7 @@ export class DispatcherService
         idempotencyKey: notice.id,
       });
       await this.finish(delivery.id, 'sent', { providerMessageId: messageId });
-      await this.db
+      const [updated] = await this.db
         .update(notifications)
         .set({
           status: 'sent',
@@ -108,7 +122,15 @@ export class DispatcherService
           lastError: null,
           updatedAt: new Date(),
         })
-        .where(eq(notifications.id, notice.id));
+        .where(stillPending(notice.id))
+        .returning({ id: notifications.id });
+      if (!updated) {
+        // Annulled in the instant between the claim and the send: the e-mail is out and cannot
+        // be recalled. The annulment stays; the delivery row records that it was sent.
+        this.logger.warn(
+          `Notice ${notice.id} was annulled while being sent; the provider had already accepted it`,
+        );
+      }
     } catch (error) {
       const uncertain = error instanceof MailTimeoutError;
       await this.finish(delivery.id, uncertain ? 'uncertain' : 'failed', {
@@ -126,7 +148,7 @@ export class DispatcherService
           nextAttemptAt: sql`now() + make_interval(mins => ${wait})`,
           updatedAt: new Date(),
         })
-        .where(eq(notifications.id, notice.id));
+        .where(stillPending(notice.id));
       if (uncertain || exhausted) {
         this.logger.error(
           `ALERT notice ${notice.id} ${uncertain ? 'uncertain' : 'failed'}: ${String(error)}`,
@@ -145,4 +167,9 @@ export class DispatcherService
       .set({ status, finishedAt: new Date(), ...extra })
       .where(eq(emailDeliveries.id, id));
   }
+}
+
+/** A notice the dispatcher claimed and nobody annulled since: only then is its result saved. */
+function stillPending(id: string) {
+  return and(eq(notifications.id, id), eq(notifications.status, 'pending'));
 }

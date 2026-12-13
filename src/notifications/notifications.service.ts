@@ -5,8 +5,11 @@ import {
   desc,
   eq,
   ilike,
+  gt,
   inArray,
+  notExists,
   or,
+  sql,
   type SQL,
 } from 'drizzle-orm';
 import { likeTerm, type Page } from '../common/db-helpers.js';
@@ -128,10 +131,15 @@ export class NotificationsService {
         updatedAt: new Date(),
       })
       .where(
-        and(eq(notifications.id, id), eq(notifications.version, dto.version)),
+        and(
+          eq(notifications.id, id),
+          eq(notifications.version, dto.version),
+          notBeingSent(this.db, id),
+        ),
       )
       .returning();
     if (!after) {
+      await this.assertNotBeingSent(id);
       throw new ProblemException(
         409,
         'Otra persona modificó este aviso',
@@ -139,6 +147,21 @@ export class NotificationsService {
       );
     }
     return after;
+  }
+
+  /** 409 while the dispatcher is handing the notice to the provider (H10). */
+  private async assertNotBeingSent(id: string): Promise<void> {
+    const [busy] = await this.db
+      .select({ id: emailDeliveries.id })
+      .from(emailDeliveries)
+      .where(inFlight(id));
+    if (busy) {
+      throw new ProblemException(
+        409,
+        'El aviso se está enviando en este momento',
+        'Espera unos segundos y revisa su estado: si ya salió, no se puede anular.',
+      );
+    }
   }
 
   /** DELETE = annulment: the notice stays with its reason and is never sent. */
@@ -154,11 +177,13 @@ export class NotificationsService {
         and(
           eq(notifications.id, id),
           inArray(notifications.status, ['pending', 'failed', 'uncertain']),
+          notBeingSent(this.db, id),
         ),
       )
       .returning();
     if (!row) {
       await this.get(id);
+      await this.assertNotBeingSent(id);
       throw new ProblemException(
         422,
         'Solo se puede anular un aviso pendiente, fallido o incierto',
@@ -196,4 +221,25 @@ export class NotificationsService {
     await this.dispatcher.dispatch([row.id]);
     return (await this.get(id)) as NotificationRow;
   }
+}
+
+/**
+ * A delivery still pending is the dispatcher's reservation of the notice. One older than
+ * 5 minutes is a send cut short (process restarted) and does not block the notice forever.
+ */
+function inFlight(notificationId: string): SQL {
+  return and(
+    eq(emailDeliveries.notificationId, notificationId),
+    eq(emailDeliveries.status, 'pending'),
+    gt(emailDeliveries.startedAt, sql`now() - interval '5 minutes'`),
+  )!;
+}
+
+function notBeingSent(db: Database, notificationId: string): SQL {
+  return notExists(
+    db
+      .select({ id: emailDeliveries.id })
+      .from(emailDeliveries)
+      .where(inFlight(notificationId)),
+  );
 }
