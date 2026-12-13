@@ -27,8 +27,7 @@ export class MailTimeoutError extends Error {
 
 /**
  * MAIL_PROVIDER=log (default): writes the e-mail to the service log and reports it as sent.
- * For the course environment; a real provider (Amazon SES or SMTP) implements the same
- * interface and is selected with MAIL_PROVIDER.
+ * For local development and tests. MAIL_PROVIDER=resend sends real e-mail (see below).
  */
 export class LogMailProvider implements MailProvider {
   readonly name = 'log';
@@ -56,12 +55,71 @@ export class FakeMailProvider implements MailProvider {
   }
 }
 
+/**
+ * MAIL_PROVIDER=resend: real e-mail through the Resend HTTP API (Amazon SES is not available
+ * in the AWS Academy Learner Lab). RESEND_API_KEY comes from SSM Parameter Store, never from
+ * the repo; MAIL_FROM must use the domain verified in Resend. The notice id goes as
+ * Idempotency-Key, so a retry after an unknown outcome does not send the e-mail twice.
+ */
+export class ResendMailProvider implements MailProvider {
+  readonly name = 'resend';
+
+  constructor(
+    private readonly apiKey: string,
+    private readonly from: string,
+    private readonly timeoutMs = 10_000,
+  ) {}
+
+  async send(message: MailMessage): Promise<string> {
+    let response: Response;
+    try {
+      response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+          'Idempotency-Key': message.idempotencyKey,
+        },
+        body: JSON.stringify({
+          from: this.from,
+          to: [message.to],
+          subject: message.subject,
+          text: message.body,
+        }),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch (error) {
+      // No answer: the e-mail may or may not have left, so the notice is "uncertain".
+      if (
+        error instanceof Error &&
+        ['TimeoutError', 'AbortError'].includes(error.name)
+      ) {
+        throw new MailTimeoutError();
+      }
+      throw error;
+    }
+    if (!response.ok) {
+      const detail = (await response.text()).slice(0, 300);
+      if (response.status >= 500) throw new MailTimeoutError();
+      throw new Error(`Resend ${response.status}: ${detail}`);
+    }
+    const json = (await response.json()) as { id: string };
+    return json.id;
+  }
+}
+
 export function mailProviderFromEnv(): MailProvider {
   const name = process.env.MAIL_PROVIDER ?? 'log';
-  if (name !== 'log') {
-    new Logger('Mail').warn(
-      `MAIL_PROVIDER=${name} is not available; using "log"`,
+  const logger = new Logger('Mail');
+  if (name === 'resend') {
+    const key = process.env.RESEND_API_KEY;
+    const from = process.env.MAIL_FROM;
+    if (key && from) return new ResendMailProvider(key, from);
+    logger.warn(
+      'MAIL_PROVIDER=resend needs RESEND_API_KEY and MAIL_FROM; using "log"',
     );
+  } else if (name !== 'log') {
+    logger.warn(`MAIL_PROVIDER=${name} is not available; using "log"`);
   }
   return new LogMailProvider();
 }
